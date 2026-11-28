@@ -1,8 +1,8 @@
 import {instructions} from './instructions.js';
 import {execute} from './skills.js';
 let session=null,history=[];
-export async function ask(app,q,s,today,sessionId){
- if(session!==sessionId){session=sessionId;history=[]}
+export async function ask(app,q,s,today,sessionId,prior=[]){
+ if(session!==sessionId){session=sessionId;history=prior.slice(-12)}
  const {getAI,getGenerativeModel,GoogleAIBackend}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-ai.js');
  const model=getGenerativeModel(getAI(app,{backend:new GoogleAIBackend()}),{model:'gemini-3.5-flash-lite',systemInstruction:instructions,generationConfig:{responseMimeType:'application/json',temperature:0.3}});
  const pick=(a,keys)=> (a||[]).slice(-500).map(x=>Object.fromEntries(keys.filter(k=>x[k]!=null).map(k=>[k,typeof x[k]==='string'?x[k].slice(0,300):x[k]])));
