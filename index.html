@@ -105,7 +105,9 @@ function bmDocumentError(e){
    'storage/unauthenticated':'צריך להתחבר שוב כדי לפתוח קובץ בענן.',
    'storage/object-not-found':'המסמך רשום בארכיון, אבל קובץ המקור לא נמצא באחסון.',
    'storage/retry-limit-exceeded':'הטעינה מהענן לא הושלמה. בדוק את החיבור ונסה שוב.',
-   'storage/download-size-exceeded':'המסמך גדול ממגבלת ההורדה של 20 מגה.'
+   'storage/download-size-exceeded':'המסמך גדול ממגבלת ההורדה של 20 מגה.',
+   'storage/app-check':'Firebase לא אימת את האפליקציה. נסה לפתוח את מנהל ב־Chrome באותו חשבון.',
+   'storage/quota-exceeded':'מכסת האחסון או ההורדה של Firebase אינה זמינה כרגע.'
  };
  return messages[e?.code]||e?.message||'לא ניתן לפתוח או להוריד את הקובץ.';
 }
@@ -132,7 +134,7 @@ function bmDocButtons(ids){
  for(const id of ids){
    const row=S.docs.find(x=>x.id===id);if(!row)continue;
    const label=document.createElement('p');label.textContent=[row.name||row.filename,row.kind,row.date,row.supplier,row.customer,row.amount==null?'':money(row.amount)].filter(Boolean).join(' · ');log.append(label);
-   actions('הצג מסמך','פותח…',()=>window.bmViewFile(()=>window.bmReadDocumentBlob(resolve(id)),row.filename||row.name||'מסמך',check));
+   actions('הצג מסמך','פותח…',()=>window.bmViewFile(signal=>window.bmReadDocumentBlob(resolve(id),{signal}),row.filename||row.name||'מסמך',check));
    actions('הורד מסמך','מכין הורדה…',async()=>{
      const doc=resolve(id),file=await window.bmReadDocumentBlob(doc);check();
      await window.bmDeliverFile(file,doc.filename||doc.name||'מסמך',false,check);
@@ -175,7 +177,7 @@ import {initializeAppCheck,ReCaptchaEnterpriseProvider,getToken} from "https://w
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,reload} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {buildDocumentIndex} from './ai/document-search.js';
 import {getFirestore,doc,collection,getDocsFromServer,getDocFromServer,runTransaction,onSnapshot} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
-import {getStorage,ref,uploadString,getBytes} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js";
+import {getStorage,ref,uploadString} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js";
 const app=initializeApp({apiKey:"AIzaSyBdjk26rlc9NkiZfikQxGoePHnF0LAwxT0",authDomain:"menael.firebaseapp.com",projectId:"menael",storageBucket:"menael.firebasestorage.app",messagingSenderId:"305608941439",appId:"1:305608941439:web:0ece797d2e2638d94f444a"});
 const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider("6LdyUDcuAAAAAN76mA_0AbuA-n8IxXVkyXS4oRzc"),isTokenAutoRefreshEnabled:true});
 const auth=getAuth(app),db=getFirestore(app),storage=getStorage(app),gate=$('cloudGate'),msg=$('cloudMessage'),login=$('cloudLogin');
@@ -214,19 +216,67 @@ window.bmMergeChat=(a,b)=>{
 window.bmOpenArchiveDoc=async id=>{
  try{const d=S.docs.find(x=>x.id===id);if(!d)throw Error('מסמך לא נמצא');
    const session=window.bmAiSession(),guard=()=>{if(!session||window.bmAiSession()!==session)throw Error('החשבון השתנה')};
-   await window.bmViewFile(()=>window.bmReadDocumentBlob(d),d.filename||d.name||'מסמך',guard);
+   await window.bmViewFile(signal=>window.bmReadDocumentBlob(d,{signal}),d.filename||d.name||'מסמך',guard);
  }catch(e){alert(window.bmDocumentError(e))}
 };
-window.bmReadDocumentBlob=async d=>{
+function bmStorageError(code,message){return Object.assign(Error(message),{code});}
+async function bmFileDeadline(task,ms,controller,code,message){
+ let timer;try{return await Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{
+   timer=setTimeout(()=>{reject(bmStorageError(code,message));controller?.abort();},ms);
+ })])}finally{clearTimeout(timer)}
+}
+async function bmFetchArchiveBytes(path,user,guard,signal){
+ const controller=new AbortController();
+ const cancel=()=>controller.abort();signal?.addEventListener('abort',cancel,{once:true});
+ if(signal?.aborted)cancel();
+ const ensure=()=>{guard();if(controller.signal.aborted)throw new DOMException('הטעינה בוטלה','AbortError')};
+ try{
+   ensure();
+   const [idToken,attestation]=await bmFileDeadline(()=>Promise.all([
+     user.getIdToken(),getToken(appCheck,false).catch(()=>{throw bmStorageError('storage/app-check','אימות האפליקציה נכשל.');})
+   ]),9000,controller,'storage/auth-timeout','אימות החשבון או האפליקציה לא הסתיים בזמן.');
+   ensure();
+   return await bmFileDeadline(async()=>{
+     const endpoint='https://firebasestorage.googleapis.com/v0/b/'+encodeURIComponent(app.options.storageBucket)+'/o/'+encodeURIComponent(path)+'?alt=media';
+     let response;
+     try{
+       response=await fetch(endpoint,{headers:{Authorization:'Firebase '+idToken,'X-Firebase-AppCheck':attestation.token,'X-Firebase-GMPID':app.options.appId,Range:'bytes=0-'+(20*1024*1024)},credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
+     }catch(error){
+       if(controller.signal.aborted)throw error;
+       throw bmStorageError('storage/network-blocked','לא נוצר חיבור ל־Firebase Storage. נסה חיבור אחר או פתח את מנהל ב־Chrome.');
+     }
+     if(!response.ok){
+       let detail='';try{detail=String((await response.json())?.error?.message||'')}catch{}
+       if(/app check|appcheck|attestation/i.test(detail))throw bmStorageError('storage/app-check','אימות האפליקציה נכשל.');
+       const codes={401:'unauthenticated',402:'quota-exceeded',403:'unauthorized',404:'object-not-found',429:'quota-exceeded'};
+       throw bmStorageError('storage/'+(codes[response.status]||'http-'+response.status),'אחסון Firebase החזיר שגיאה '+response.status+'.');
+     }
+     const limit=20*1024*1024,length=Number(response.headers.get('Content-Length')),range=response.headers.get('Content-Range')||'';
+     const complete=range.match(/^bytes 0-(\d+)\/(\d+)$/i);
+     if(length>limit||(complete&&+complete[2]>limit))throw bmStorageError('storage/download-size-exceeded','קובץ גדול מדי.');
+     if(response.status===206&&(!complete||+complete[1]+1!==+complete[2]))throw bmStorageError('storage/incomplete-download','Firebase החזיר רק חלק מהקובץ.');
+     const file=await response.blob();
+     ensure();
+     if(file.size>limit)throw bmStorageError('storage/download-size-exceeded','קובץ גדול מדי.');
+     if(!file.size)throw bmStorageError('storage/empty-file','קובץ המקור ריק.');
+     return file;
+   },20000,controller,'storage/download-timeout','אחסון Firebase לא החזיר את הקובץ בזמן.');
+ }finally{signal?.removeEventListener('abort',cancel);}
+}
+window.bmReadDocumentBlob=async (d,{signal}={})=>{
  const session=window.bmAiSession();if(!session)throw Error('אין חשבון פעיל');
+ const guard=()=>{if(window.bmAiSession()!==session)throw Error('החשבון השתנה')};
  if(d.storagePath){
-   if(!active||auth.currentUser?.uid!==active||!d.storagePath.startsWith('accounts/'+active+'/documents/'))throw Error('נתיב מסמך לא תקין');
-   const bytes=await getBytes(ref(storage,d.storagePath),20*1024*1024);
-   if(window.bmAiSession()!==session)throw Error('החשבון השתנה');
-   const pdf=new Uint8Array(bytes,0,Math.min(bytes.byteLength,5));
-   const sniff=pdf.length===5&&String.fromCharCode(...pdf)==='%PDF-'?'application/pdf':'';
-   const type=sniff||bmFileType({name:d.filename||d.name,type:d.mime})||'application/octet-stream';
-   return new Blob([bytes],{type});
+   const user=auth.currentUser;
+   if(!active||user?.uid!==active||!d.storagePath.startsWith('accounts/'+active+'/documents/'))throw Error('נתיב מסמך לא תקין');
+   const loaded=await bmFetchArchiveBytes(d.storagePath,user,guard,signal);
+   guard();
+   const prefix=new Uint8Array(await loaded.slice(0,8).arrayBuffer());
+   const sniff=prefix.length>=5&&String.fromCharCode(...prefix.slice(0,5))==='%PDF-'?'application/pdf':
+      prefix.length>=8&&prefix[0]===137&&prefix[1]===80&&prefix[2]===78&&prefix[3]===71?'image/png':
+      prefix[0]===255&&prefix[1]===216?'image/jpeg':'';
+   const type=sniff||bmFileType({name:d.filename||d.name,type:d.mime})||loaded.type||'application/octet-stream';
+   guard();return new Blob([loaded],{type});
  }
  if(typeof d.data==='string'){
    const match=d.data.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
@@ -330,10 +380,10 @@ menuSetup();document.addEventListener('click',menuSetup);render();
 </style>
 <script>
 (function(){
-let generation=0,blob=null,filename='',pdfTask=null,renderTask=null,viewer=null,body=null,viewerGuard=null,previousOverflow='',previewUrl=null;
+let generation=0,blob=null,filename='',pdfTask=null,renderTask=null,viewer=null,body=null,viewerGuard=null,previousOverflow='',previewUrl=null,viewerRead=null;
 function close(){
  if(!viewer||viewer.hidden)return;
- generation++;renderTask?.cancel?.();renderTask=null;
+ generation++;viewerRead?.abort();viewerRead=null;renderTask?.cancel?.();renderTask=null;
  if(pdfTask){void pdfTask.destroy().catch(()=>{});pdfTask=null}
  if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
  if(viewer.open)viewer.close();
@@ -382,10 +432,10 @@ function open(title,guard){
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&viewer&&!viewer.hidden){e.preventDefault();close()}});
 window.bmViewFile=async(source,name,guard)=>{
- const token=open(name,guard);filename=name;body.textContent='טוען את המסמך…';
+ const token=open(name,guard);filename=name;const request=new AbortController();viewerRead=request;body.textContent='טוען את המסמך…';
  const alive=()=>{if(token!==generation)return false;guard?.();return true;};
  try{
-   const file=await(typeof source==='function'?source():source);if(!alive())return;
+   const file=await(typeof source==='function'?source(request.signal):source);if(!alive())return;
    if(!file?.size)throw Error('המסמך התקבל ריק.');
    blob=file;
    const type=bmFileType({name,type:file.type});
@@ -430,7 +480,10 @@ window.bmViewFile=async(source,name,guard)=>{
      const content=await file.slice(0,300000).text();if(!alive())return;const pre=document.createElement('pre');pre.textContent=content+(file.size>300000?'\n… המשך בהורדת המסמך.':'');body.replaceChildren(pre);return;
    }
    body.textContent='תצוגה מקדימה אינה זמינה לסוג זה. ניתן להוריד את הקובץ.';
- }catch(e){if(token===generation)body.textContent='לא ניתן להציג את המסמך: '+window.bmDocumentError(e)+(blob?' אפשר להוריד אותו.':'');}
+  }catch(e){if(token===generation){
+    body.textContent='לא ניתן להציג את המסמך: '+window.bmDocumentError(e)+(blob?' אפשר להוריד אותו.':'');
+    if(typeof source==='function')body.append(document.createElement('br'),button('נסה טעינה שוב',()=>window.bmViewFile(source,name,guard)));
+ }}finally{if(viewerRead===request)viewerRead=null;}
 };
 window.bmGenerateReceiptQuiet=r=>window.bmViewGenerated({receiptId:r.id,receipt:r,title:'קבלה מס׳ '+r.number,quiet:true});window.bmViewGenerated=async data=>{const token=data.quiet?generation:open(data.title||'מסמך');if(!data.quiet)filename=(data.title||'document').replace(/[\\/:*?"<>|]/g,'-')+'.pdf';const article=document.createElement('article');if(data.quiet){article.style.cssText='position:fixed;left:-10000px;top:0;width:720px;background:white';document.body.append(article)}else body.append(article);const el=(tag,t,parent=article)=>{const n=document.createElement(tag);n.textContent=String(t??'');parent.append(n);return n};if(data.receipt){const r=data.receipt,p=r.business||{};article.className='bmReceiptPaper';const head=el('header','');const identity=el('div','',head);el('h2',p.name,identity);el('p',(p.vat==='exempt'?'עוסק פטור':'מספר עוסק / חברה')+' · '+p.number,identity);el('p',[p.address,p.phone,p.email].filter(Boolean).join(' · '),identity);if(p.logo&&/^data:image\/(png|jpeg|webp);base64,/.test(p.logo)){const img=el('img','',head);img.src=p.logo;img.alt='לוגו העסק';await img.decode().catch(()=>{})}el('h1',(r.type==='expense'?'תיעוד תשלום':'קבלה')+' מס׳ '+String(r.number).padStart(6,'0'));el('p','תאריך: '+r.date);if(r.cancelledAt)el('h2','מבוטלת');const details=el('section','');for(const [k,v] of [['שם לקוח / ספק',r.party],['אמצעי תשלום',r.method],['אסמכתה',r.reference||'—']]){const line=el('div','',details);el('span',k,line);el('strong',v,line)}const t=el('table',''),h=el('tr','',t);el('th','תיאור העסקה',h);el('th','סכום',h);const row=el('tr','',t);el('td',r.description,row);el('td',money(r.amount),row);const total=el('div','');total.className='bmReceiptTotal';el('span',r.type==='expense'?'סה״כ שולם':'סה״כ התקבל',total);el('strong',money(r.amount),total);el('footer','תודה על התשלום · מסמך פנימי – אינו קבלה חשבונאית רשמית')}else{if(data.logo&&/^data:image\/(png|jpeg|webp);base64,/.test(data.logo)){const img=el('img','');img.src=data.logo;img.style.cssText='max-width:140px;max-height:90px;object-fit:contain;margin:0 0 18px auto'}el('h1',data.title);for(const p of data.paragraphs||[])el('p',p);const table=rows=>{if(!rows.length)return;const t=el('table',''),h=el('thead','',t),hr=el('tr','',h),b=el('tbody','',t);for(const c of rows[0])el('th',c,hr);for(const row of rows.slice(1)){const tr=el('tr','',b);for(const c of row)el('td',c&&typeof c==='object'?c.result:c,tr)}};if(data.sheets)for(const [name,rows] of Object.entries(data.sheets)){el('h2',name);table(rows)}else if(data.headers?.length)table([data.headers,...data.rows]);}try{const [html,pdf]=await Promise.all([import('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/+esm'),import('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/+esm')]);if(token!==generation)return;const canvas=await html.default(article,{scale:2,backgroundColor:'#ffffff',windowWidth:data.receipt?900:undefined,onclone:cloned=>{if(data.receipt){const paper=cloned.querySelector('#bmFileViewer .bmReceiptPaper');if(paper){paper.style.width='720px';paper.style.maxWidth='none';paper.style.padding='42px'}}}});if(token!==generation)return;const doc=new pdf.jsPDF({unit:'mm',format:'a4'}),w=190,h=277,px=Math.floor(canvas.width*h/w);for(let y=0;y<canvas.height;y+=px){if(y)doc.addPage();const c=document.createElement('canvas');c.width=canvas.width;c.height=Math.min(px,canvas.height-y);c.getContext('2d').drawImage(canvas,0,y,c.width,c.height,0,0,c.width,c.height);doc.addImage(c.toDataURL('image/png'),'PNG',10,10,w,c.height*w/c.width)}const result=doc.output('blob');if(!data.quiet&&token===generation)blob=result;if(data.receiptId){await window.bmArchiveReceiptPDF(data.receiptId,result)}}catch(e){if(data.quiet)throw e;if(token===generation)alert('יצירת PDF נכשלה: '+e.message)}finally{if(data.quiet)article.remove()}};
 })();
