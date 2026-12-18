@@ -63,7 +63,7 @@ function stopVoice(){voiceOn=false;nativePhase='';try{nativeVoice()?.stop()}catc
 function voiceListen(){if(!voiceValid()){stopVoice();return}if(window.bmAiBusy){voiceTimer=setTimeout(voiceListen,300);return}const native=nativeVoice();if(native){nativePhase='listen';voiceStatus.textContent='מקשיב… דבר עכשיו';try{native.start()}catch{stopVoice();add('לא ניתן להפעיל את המיקרופון באנדרואיד.')}return}const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){stopVoice();return}const rec=new R();recognizer=rec;rec.lang='he-IL';rec.continuous=false;rec.interimResults=false;let heard='';voiceStatus.textContent='מקשיב… דבר עכשיו';rec.onresult=e=>{heard=Array.from(e.results).map(x=>x[0].transcript).join(' ').trim()};rec.onerror=e=>{if(recognizer!==rec||!voiceOn)return;if(e.error==='no-speech')return;stopVoice();add('זיהוי הדיבור אינו זמין: '+e.error+'. בדוק הרשאות מיקרופון או נסה בדפדפן Chrome.')};rec.onend=()=>{if(recognizer!==rec||!voiceValid())return;recognizer=null;if(!heard){voiceTimer=setTimeout(voiceListen,600);return}voiceStatus.textContent='מעבד תשובה…';voiceText=[];add(heard,true);answer(heard)};try{rec.start()}catch(e){stopVoice();add('לא ניתן להפעיל מיקרופון בדפדפן זה.')} }
 function voiceSpeak(){if(!voiceValid()){stopVoice();return}const t=voiceText.join('. ').replace(/https?:\/\/\S+/g,'').replace(/[*#_`]/g,'').replace(/₪/g,' שקלים ').replace(/·/g,', ').slice(0,3500);voiceText=[];if(!t){voiceTimer=setTimeout(voiceListen,300);return}voiceStatus.textContent='העוזר מדבר…';const native=nativeVoice();if(native){nativePhase='speak';try{native.speak(t)}catch{stopVoice();add('לא ניתן להקריא את התשובה באנדרואיד.')}return}const u=new SpeechSynthesisUtterance(t);u.lang='he-IL';const v=speechSynthesis.getVoices().find(v=>/^he(-|_)/i.test(v.lang));if(v)u.voice=v;u.onend=()=>{if(voiceValid())voiceListen()};u.onerror=()=>{if(voiceOn){stopVoice();add('הקראה קולית אינה זמינה במכשיר זה.')}};speechSynthesis.speak(u)}
 voiceButton.onclick=()=>{if(voiceOn){stopVoice();return}if(!sync()||current.closed||window.bmAiBusy)return;if(!nativeVoice()&&(!(window.SpeechRecognition||window.webkitSpeechRecognition)||!window.speechSynthesis)){add('מצב שיחה קולית דורש תמיכה בזיהוי דיבור ובהקראה. נסה לפתוח את האתר ב-Chrome.');return}voiceOn=true;voiceSession=window.bmAiSession();voiceThread=current;voiceButton.textContent='■';voiceButton.setAttribute('aria-label','סיים שיחה קולית');voiceStatus.hidden=false;voiceListen()};
-$('aiClose').addEventListener('click',stopVoice);let threads=[],current=null,owner=null,replaying=false;let eazyCardsSession=null;const eazyLiveCards=new Map();const scope=()=>{const v=window.bmAiSession?.();return v?v.split(':')[0]:null};let cloudSeen=new Map(),cloudDeleted=new Set(),cloudStop=null,cloudReady=false,cloudApplying=false,cloudTimer=null;function persist(){if(!owner)return;try{localStorage.setItem('bm-ai-chats:'+owner,JSON.stringify({threads,current:current?.id}))}catch(e){console.warn(e)}if(!cloudApplying&&cloudReady&&owner!=='guest'){const changes=threads.filter(t=>t.messages.length&&JSON.stringify(t)!==cloudSeen.get(t.id));if(changes.length||cloudDeleted.size){const o=owner;window.bmChatCloudWrite?.(o,JSON.parse(JSON.stringify(changes)),[...cloudDeleted]).catch(e=>{if(owner===o){console.warn(e);$('aiHistory').title='סנכרון שיחות נכשל: '+e.message}})}}}function sync(){const o=scope();if(!o)return false;resetLiveCardsForSession();if(owner===o&&current&&window.bmChatId===current.id)return true;cloudStop?.();clearTimeout(cloudTimer);cloudSeen=new Map();cloudDeleted=new Set();cloudReady=false;owner=o;try{const d=JSON.parse(localStorage.getItem('bm-ai-chats:'+o)||'{}');threads=Array.isArray(d.threads)?d.threads:[];current=threads.find(t=>t.id===d.current)||threads[0]}catch(e){threads=[];current=null}if(!current)fresh();else restoreChat();if(o!=='guest')cloudStop=window.bmChatCloudListen?.(o,data=>{const apply=()=>{if(owner!==o||scope()!==o)return;if(window.bmAiBusy){cloudTimer=setTimeout(apply,500);return}cloudApplying=true;try{const remote=data.threads||{},deleted=new Set(data.deleted||[]);for(const id of deleted){cloudDeleted.delete(id);eazyLiveCards.delete(id)}threads=threads.filter(t=>!deleted.has(t.id));for(const t of Object.values(remote)){if(deleted.has(t.id))continue;const i=threads.findIndex(x=>x.id===t.id);const local=threads[i];const merged=local?window.bmMergeChat(local,t):t;if(i<0)threads.push(merged);else threads[i]=merged;cloudSeen.set(t.id,JSON.stringify(t))}const old=current,merged=threads.find(t=>t.id===old?.id)||threads[0];if(!merged){fresh()}else if(old?.id===merged.id){const changed=JSON.stringify(old)!==JSON.stringify(merged);if(old!==merged){Object.assign(old,merged);threads[threads.indexOf(merged)]=old}current=old;if(changed)restoreChat(true)}else{current=merged;restoreChat()}cloudReady=true;persist();$('aiHistory').title='היסטוריית שיחות מסונכרנת'}finally{cloudApplying=false}persist()};clearTimeout(cloudTimer);apply()},e=>{$('aiHistory').title='סנכרון שיחות נכשל: '+e.message;console.warn(e)});return true}function fresh(){current={id:uid(),messages:[],closed:false};threads.unshift(current);restoreChat();persist()}function bmReceiptChatCard(n){const r=(S.internalReceipts||[]).find(x=>x.number===n);if(!r)return;const c=document.createElement('div');c.className='bmChatReceipt';for(const t of [r.business?.name,'קבלה מס׳ '+String(n).padStart(6,'0'),r.date,'לקוח: '+r.party,r.description,'אמצעי תשלום: '+r.method,'סה״כ: '+money(r.amount),r.cancelledAt?'מבוטלת':'מסמך פנימי']){const p=document.createElement('div');p.textContent=t||'';c.append(p)}const b=document.createElement('button');b.textContent='פתח PDF';b.onclick=()=>window.bmOpenInternalReceipt(n);c.append(b);log.append(c);log.scrollTop=log.scrollHeight}function restoreChat(sameThread=false){const oldScroll=log.scrollTop,oldHeight=log.scrollHeight,atBottom=oldHeight-log.clientHeight-oldScroll<60,focus=sameThread&&log.contains(document.activeElement)?document.activeElement:null;const keep=sameThread&&!current.closed&&pendingApproval?.thread===current&&pendingApproval.session===window.bmAiSession?.();if(!keep)clearApproval();if(!sameThread||current.closed){if(voiceOn)stopVoice();if(typeof resetPending==='function'&&document.body.contains(tray))resetPending();}window.bmChatId=current.id;window.bmChatPrior=[];let turn=null;for(const m of current.messages){if(m.user){turn={user:m.t,assistant:''};window.bmChatPrior.push(turn)}else if(turn)turn.assistant+=m.t+'\n'}log.replaceChildren();replaying=true;if(!current.messages.length)add("שלום, אני איזי (EAZY), העוזר העסקי שלך. במה אפשר לעזור היום?");for(const m of current.messages){add(m.t,m.user);if(Array.isArray(m.docIds)&&m.docIds.length)bmDocButtons(m.docIds);if(m.receiptNumber)bmReceiptChatCard(m.receiptNumber);if(m.visual){try{renderChatVisual(m.visual)}catch(e){console.warn('Saved chat visual could not be rendered',e)}}restoreLiveCards(m)}if(keep){for(const button of pendingApproval.buttons||[])log.append(button);log.scrollTop=log.scrollHeight}replaying=false;input.disabled=!!current.closed;hideThreads();if(sameThread&&!atBottom)log.scrollTop=oldScroll;if(focus?.isConnected)focus.focus({preventScroll:true});persist()}function shareText(t){if(navigator.share){navigator.share({text:t}).catch(e=>{if(e.name!=='AbortError')shareLinks(t)});return}shareLinks(t)}function shareLinks(t){action('מייל',()=>window.open('mailto:?body='+encodeURIComponent(t),'_blank'));action('WhatsApp',()=>window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank'));action('העתק טקסט',()=>navigator.clipboard.writeText(t).catch(()=>download(new Blob([t],{type:'text/plain'}),'business-chat.txt')))}$('aiNew').onclick=()=>{if(!window.bmAiBusy&&sync())fresh()};function hideThreads(){$('aiThreads').hidden=true;$('aiShade').hidden=true;$('aiHistory').setAttribute('aria-expanded','false')} $('aiShade').onclick=hideThreads;$('aiHistory').setAttribute('aria-label','היסטוריית שיחות');$('aiHistory').onclick=()=>{if(window.bmAiBusy||!sync())return;const el=$('aiThreads');if(!el.hidden){hideThreads();return}el.replaceChildren();el.hidden=false;$('aiShade').hidden=false;$('aiHistory').setAttribute('aria-expanded','true');const make=(label,fn,parent=el,cls='')=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.className=cls;b.onclick=fn;parent.append(b);return b};const top=document.createElement('div');top.className='threadTop';const title=document.createElement('strong');title.textContent='השיחות שלי';top.append(title);make('×',hideThreads,top);el.append(top);make('זיכרון אישי',()=>{hideThreads();memorySettings()});make('＋ שיחה חדשה',()=>{if(!window.bmAiBusy)fresh()},el,'threadNew');const list=document.createElement('div');list.className='threadList';el.append(list);for(const t of threads){const row=document.createElement('div');row.className='eazyThreadRow';list.append(row);make((t.closed?'🔒 ':'')+(t.messages.find(m=>m.user)?.t||'שיחה חדשה').slice(0,80),()=>{if(!window.bmAiBusy){current=t;restoreChat()}},row,t===current?'active':'');const del=make('מחק',()=>{if(window.bmAiBusy||scope()!==owner||!confirm('למחוק את השיחה מכל המכשירים?'))return;cloudDeleted.add(t.id);eazyLiveCards.delete(t.id);threads=threads.filter(x=>x.id!==t.id);if(current===t){current=threads[0];if(current)restoreChat();else fresh()}else persist();hideThreads();$('aiHistory').click()},row,'eazyThreadDelete');del.setAttribute('aria-label','מחק שיחה')}make('סגור שיחה',()=>{if(!window.bmAiBusy){current.closed=true;restoreChat()}});make('שתף שיחה',()=>{const t=current.messages.map(m=>(m.user?'אני: ':'AI: ')+m.t).join('\n');hideThreads();shareText(t)})};const picker=document.createElement('input');picker.type='file';picker.accept='application/pdf,text/plain,text/csv,application/json,.json,image/png,image/jpeg,image/webp';picker.multiple=true;picker.hidden=true;document.body.append(picker);
+$('aiClose').addEventListener('click',stopVoice);let threads=[],current=null,owner=null,replaying=false;let eazyCardsSession=null;const eazyLiveCards=new Map();const scope=()=>{const v=window.bmAiSession?.();return v?v.split(':')[0]:null};let cloudSeen=new Map(),cloudDeleted=new Set(),cloudStop=null,cloudReady=false,cloudApplying=false,cloudTimer=null;function persist(){if(!owner)return;try{localStorage.setItem('bm-ai-chats:'+owner,JSON.stringify({threads,current:current?.id}))}catch(e){console.warn(e)}if(!cloudApplying&&cloudReady&&owner!=='guest'){const changes=threads.filter(t=>t.messages.length&&JSON.stringify(t)!==cloudSeen.get(t.id));if(changes.length||cloudDeleted.size){const o=owner;window.bmChatCloudWrite?.(o,JSON.parse(JSON.stringify(changes)),[...cloudDeleted]).catch(e=>{if(owner===o){console.warn(e);$('aiHistory').title='סנכרון שיחות נכשל: '+e.message}})}}}function sync(){const o=scope();if(!o)return false;resetLiveCardsForSession();if(owner===o&&current&&window.bmChatId===current.id)return true;cloudStop?.();clearTimeout(cloudTimer);cloudSeen=new Map();cloudDeleted=new Set();cloudReady=false;owner=o;try{const d=JSON.parse(localStorage.getItem('bm-ai-chats:'+o)||'{}');threads=Array.isArray(d.threads)?d.threads:[];current=threads.find(t=>t.id===d.current)||threads[0]}catch(e){threads=[];current=null}if(!current)fresh();else restoreChat();if(o!=='guest')cloudStop=window.bmChatCloudListen?.(o,data=>{const apply=()=>{if(owner!==o||scope()!==o)return;if(window.bmAiBusy){cloudTimer=setTimeout(apply,500);return}cloudApplying=true;try{const remote=data.threads||{},deleted=new Set(data.deleted||[]);for(const id of deleted){cloudDeleted.delete(id);eazyLiveCards.delete(id)}threads=threads.filter(t=>!deleted.has(t.id));for(const t of Object.values(remote)){if(deleted.has(t.id))continue;const i=threads.findIndex(x=>x.id===t.id);const local=threads[i];const merged=local?window.bmMergeChat(local,t):t;if(i<0)threads.push(merged);else threads[i]=merged;cloudSeen.set(t.id,JSON.stringify(t))}const old=current,merged=threads.find(t=>t.id===old?.id)||threads[0];if(!merged){fresh()}else if(old?.id===merged.id){const changed=JSON.stringify(old)!==JSON.stringify(merged);if(old!==merged){Object.assign(old,merged);threads[threads.indexOf(merged)]=old}current=old;if(changed)restoreChat(true)}else{current=merged;restoreChat()}cloudReady=true;persist();$('aiHistory').title='היסטוריית שיחות מסונכרנת'}finally{cloudApplying=false}persist()};clearTimeout(cloudTimer);apply()},e=>{$('aiHistory').title='סנכרון שיחות נכשל: '+e.message;console.warn(e)});return true}function fresh(){current={id:uid(),messages:[],closed:false};threads.unshift(current);restoreChat();persist()}function bmReceiptChatCard(n){const r=(S.internalReceipts||[]).find(x=>x.number===n);if(!r)return;const c=document.createElement('div');c.className='bmChatReceipt';for(const t of [r.business?.name,'קבלה מס׳ '+String(n).padStart(6,'0'),r.date,'לקוח: '+r.party,r.description,'אמצעי תשלום: '+r.method,'סה״כ: '+money(r.amount),r.cancelledAt?'מבוטלת':'מסמך פנימי']){const p=document.createElement('div');p.textContent=t||'';c.append(p)}const b=document.createElement('button');b.textContent='פתח PDF';b.onclick=()=>window.bmOpenInternalReceipt(n);c.append(b);log.append(c);log.scrollTop=log.scrollHeight}function restoreChat(sameThread=false){const oldScroll=log.scrollTop,oldHeight=log.scrollHeight,atBottom=oldHeight-log.clientHeight-oldScroll<60,focus=sameThread&&log.contains(document.activeElement)?document.activeElement:null;const keep=sameThread&&!current.closed&&pendingApproval?.thread===current&&pendingApproval.session===window.bmAiSession?.();if(!keep)clearApproval();if(!sameThread)closeChatDocumentPreview();if(!sameThread||current.closed){if(voiceOn)stopVoice();if(typeof resetPending==='function'&&document.body.contains(tray))resetPending();}window.bmChatId=current.id;window.bmChatPrior=[];let turn=null;for(const m of current.messages){if(m.user){turn={user:m.t,assistant:''};window.bmChatPrior.push(turn)}else if(turn)turn.assistant+=m.t+'\n'}log.replaceChildren();replaying=true;if(!current.messages.length)add("שלום, אני איזי (EAZY), העוזר העסקי שלך. במה אפשר לעזור היום?");for(const m of current.messages){add(m.t,m.user);if(Array.isArray(m.docIds)&&m.docIds.length)bmDocButtons(m.docIds,m);if(m.receiptNumber)bmReceiptChatCard(m.receiptNumber);if(m.visual){try{renderChatVisual(m.visual)}catch(e){console.warn('Saved chat visual could not be rendered',e)}}restoreLiveCards(m)}if(keep){for(const button of pendingApproval.buttons||[])log.append(button);log.scrollTop=log.scrollHeight}if(chatDocumentPreview&&!chatDocumentPreview.host.isConnected)closeChatDocumentPreview();replaying=false;input.disabled=!!current.closed;hideThreads();if(sameThread&&!atBottom)log.scrollTop=oldScroll;if(focus?.isConnected)focus.focus({preventScroll:true});persist()}function shareText(t){if(navigator.share){navigator.share({text:t}).catch(e=>{if(e.name!=='AbortError')shareLinks(t)});return}shareLinks(t)}function shareLinks(t){action('מייל',()=>window.open('mailto:?body='+encodeURIComponent(t),'_blank'));action('WhatsApp',()=>window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank'));action('העתק טקסט',()=>navigator.clipboard.writeText(t).catch(()=>download(new Blob([t],{type:'text/plain'}),'business-chat.txt')))}$('aiNew').onclick=()=>{if(!window.bmAiBusy&&sync())fresh()};function hideThreads(){$('aiThreads').hidden=true;$('aiShade').hidden=true;$('aiHistory').setAttribute('aria-expanded','false')} $('aiShade').onclick=hideThreads;$('aiHistory').setAttribute('aria-label','היסטוריית שיחות');$('aiHistory').onclick=()=>{if(window.bmAiBusy||!sync())return;const el=$('aiThreads');if(!el.hidden){hideThreads();return}el.replaceChildren();el.hidden=false;$('aiShade').hidden=false;$('aiHistory').setAttribute('aria-expanded','true');const make=(label,fn,parent=el,cls='')=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.className=cls;b.onclick=fn;parent.append(b);return b};const top=document.createElement('div');top.className='threadTop';const title=document.createElement('strong');title.textContent='השיחות שלי';top.append(title);make('×',hideThreads,top);el.append(top);make('זיכרון אישי',()=>{hideThreads();memorySettings()});make('＋ שיחה חדשה',()=>{if(!window.bmAiBusy)fresh()},el,'threadNew');const list=document.createElement('div');list.className='threadList';el.append(list);for(const t of threads){const row=document.createElement('div');row.className='eazyThreadRow';list.append(row);make((t.closed?'🔒 ':'')+(t.messages.find(m=>m.user)?.t||'שיחה חדשה').slice(0,80),()=>{if(!window.bmAiBusy){current=t;restoreChat()}},row,t===current?'active':'');const del=make('מחק',()=>{if(window.bmAiBusy||scope()!==owner||!confirm('למחוק את השיחה מכל המכשירים?'))return;cloudDeleted.add(t.id);eazyLiveCards.delete(t.id);threads=threads.filter(x=>x.id!==t.id);if(current===t){current=threads[0];if(current)restoreChat();else fresh()}else persist();hideThreads();$('aiHistory').click()},row,'eazyThreadDelete');del.setAttribute('aria-label','מחק שיחה')}make('סגור שיחה',()=>{if(!window.bmAiBusy){current.closed=true;restoreChat()}});make('שתף שיחה',()=>{const t=current.messages.map(m=>(m.user?'אני: ':'AI: ')+m.t).join('\n');hideThreads();shareText(t)})};const picker=document.createElement('input');picker.type='file';picker.accept='application/pdf,text/plain,text/csv,application/json,.json,image/png,image/jpeg,image/webp';picker.multiple=true;picker.hidden=true;document.body.append(picker);
 window.bmFileIcon=mode=>'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+({camera:'<path d="M4 7h4l2-3h4l2 3h4a1 1 0 0 1 1 1v11H3V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/>',files:'<path d="M3 7V5h7l2 3h9v12H3z"/>'}[mode]||'')+'</svg>';
 const uploadMenu=document.createElement('div');uploadMenu.id='bmUploadMenu';uploadMenu.hidden=true;uploadMenu.setAttribute('role','group');uploadMenu.setAttribute('aria-label','בחירת מקור קובץ');document.body.append(uploadMenu);const uploadButton=$('aiUpload');uploadButton.setAttribute('aria-expanded','false');uploadButton.setAttribute('aria-controls','bmUploadMenu');function closeUpload(){uploadMenu.hidden=true;uploadButton.setAttribute('aria-expanded','false')}for(const [label,icon,mode] of [['מצלמה','📷','camera'],['תמונות','▧','gallery'],['קבצים ומסמכים','▤','files']]){const b=document.createElement('button');b.type='button';b.innerHTML=window.bmFileIcon(mode)+'<span>'+label+'</span>';b.onclick=()=>{closeUpload();if(!sync()||current.closed||window.bmAiBusy)return;picker.value='';picker.removeAttribute('capture');picker.multiple=mode!=='camera';picker.accept=mode==='files'?'application/pdf,text/plain,text/csv,application/json,.json,image/png,image/jpeg,image/webp':'image/png,image/jpeg,image/webp';if(mode==='camera'){openEazyCamera();return}picker.click()};uploadMenu.append(b)}uploadButton.onclick=()=>{if(!sync()||current.closed||window.bmAiBusy)return;if(!uploadMenu.hidden){closeUpload();return}const r=uploadButton.getBoundingClientRect();uploadMenu.style.left=Math.max(8,Math.min(r.left,innerWidth-228))+'px';uploadMenu.style.bottom=Math.max(8,innerHeight-r.top+8)+'px';uploadMenu.hidden=false;uploadButton.setAttribute('aria-expanded','true')};document.addEventListener('click',e=>{if(!uploadMenu.contains(e.target)&&!uploadButton.contains(e.target))closeUpload()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeUpload()});window.addEventListener('resize',closeUpload);$('aiClose').addEventListener('click',closeUpload);
 let pendingFiles=[],pendingOwner=null,pendingThread=null,lastAttachments=[],lastOwner=null,lastThread=null;
@@ -106,7 +106,7 @@ function bmDocumentError(e){
    'storage/object-not-found':'המסמך רשום בארכיון, אבל קובץ המקור לא נמצא באחסון.',
    'storage/retry-limit-exceeded':'הטעינה מהענן לא הושלמה. בדוק את החיבור ונסה שוב.',
    'storage/download-size-exceeded':'המסמך גדול ממגבלת ההורדה של 20 מגה.',
-   'storage/app-check':'Firebase לא אימת את האפליקציה. נסה לפתוח את מנהל ב־Chrome באותו חשבון.',
+   'storage/app-check':'Firebase לא אימת את האפליקציה. נסה להתחבר מחדש ואז לפתוח שוב את המסמך.',
    'storage/quota-exceeded':'מכסת האחסון או ההורדה של Firebase אינה זמינה כרגע.'
  };
  return messages[e?.code]||e?.message||'לא ניתן לפתוח או להוריד את הקובץ.';
@@ -116,33 +116,62 @@ async function pack(docs,share,guard){
  try{await window.bmDeliverFile(zipDocs(docs),'business-documents-'+today()+'.zip',share,guard)}
  catch(e){if(e?.name!=='AbortError')add(bmDocumentError(e))}
 }
-function bmDocButtons(ids){
- const session=window.bmAiSession?.();
- const check=()=>{if(!session||window.bmAiSession?.()!==session)throw Error('החשבון השתנה')};
+let chatDocumentPreview=null;
+function closeChatDocumentPreview(){
+ if(chatDocumentPreview)window.bmCloseFileViewer?.(chatDocumentPreview.host);
+}
+$('aiClose').addEventListener('click',closeChatDocumentPreview);
+function bmDocButtons(ids,message){
+ const session=window.bmAiSession?.(),threadId=current?.id;
+ const messageKey=message?.id??current?.messages.indexOf(message);
+ const check=()=>{if(!session||window.bmAiSession?.()!==session||current?.id!==threadId)throw new DOMException('החשבון או השיחה השתנו','AbortError')};
  const resolve=id=>{check();const d=S.docs.find(x=>x.id===id);if(!d)throw Error('המסמך אינו קיים בארכיון');return d};
- const actions=(label,busy,fn)=>{
-   const b=action(label,async()=>{if(b.disabled)return;b.disabled=true;b.textContent=busy;
-     try{check();await fn()}catch(e){if(window.bmAiSession?.()===session)add(bmDocumentError(e))}
+ const group=document.createElement('div');group.className='bm-chat-files';log.append(group);
+ const mkStatus=()=>{const st=document.createElement('div');st.className='bm-chat-file-status';st.setAttribute('role','status');return st};
+ const actions=(parent,status,label,busy,fn)=>{
+   const b=document.createElement('button');b.type='button';b.textContent=label;parent.append(b);
+   b.onclick=async()=>{if(b.disabled)return;b.disabled=true;b.textContent=busy;status.textContent='';
+     try{check();const result=await fn();check();if(result==='download')status.textContent='ההורדה נשלחה לדפדפן.'}
+     catch(e){if(e?.name!=='AbortError'&&status.isConnected)status.textContent=bmDocumentError(e)}
      finally{b.disabled=false;b.textContent=label}
-   });return b;
+   };return b;
  };
- actions('הורד הכל ZIP','מכין קבצים…',async()=>{
-   const docs=[];
-   for(const id of ids){const row=resolve(id);docs.push({...row,data:await window.bmReadDocument(row)});check()}
-   await pack(docs,false,check);
- });
+ if(ids.length>1){
+   const status=mkStatus();
+   actions(group,status,'הורד הכל ZIP','מכין קבצים…',async()=>{
+     const docs=[];
+     for(const id of ids){const row=resolve(id);docs.push({...row,data:await window.bmReadDocument(row)});check()}
+     return window.bmDeliverFile(zipDocs(docs),'business-documents-'+today()+'.zip',false,check);
+   });group.append(status);
+ }
  for(const id of ids){
    const row=S.docs.find(x=>x.id===id);if(!row)continue;
-   const label=document.createElement('p');label.textContent=[row.name||row.filename,row.kind,row.date,row.supplier,row.customer,row.amount==null?'':money(row.amount)].filter(Boolean).join(' · ');log.append(label);
-   actions('הצג מסמך','פותח…',()=>window.bmViewFile(signal=>window.bmReadDocumentBlob(resolve(id),{signal}),row.filename||row.name||'מסמך',check));
-   actions('הורד מסמך','מכין הורדה…',async()=>{
+   const card=document.createElement('section'),title=document.createElement('strong'),controls=document.createElement('div'),status=mkStatus();
+   card.className='bm-chat-file-card';controls.className='bm-chat-file-actions';
+   title.textContent=[row.name||row.filename,row.kind,row.date,row.supplier,row.customer,row.amount==null?'':money(row.amount)].filter(Boolean).join(' · ');
+   card.append(title,controls,status);group.append(card);
+   const name=row.filename||row.name||'מסמך';
+   const isPreview=()=>chatDocumentPreview?.session===session&&chatDocumentPreview.threadId===threadId&&chatDocumentPreview.messageKey===messageKey&&chatDocumentPreview.id===id;
+   const preview=actions(controls,status,'הצג מסמך','פותח…',async()=>{
+     if(isPreview()){chatDocumentPreview.host.scrollIntoView({block:'nearest'});return;}
+     closeChatDocumentPreview();
+     const host=document.createElement('div');card.append(host);
+     chatDocumentPreview={session,threadId,messageKey,id,host,toggle:preview};
+     preview.setAttribute('aria-expanded','true');
+     await window.bmViewFile(signal=>window.bmReadDocumentBlob(resolve(id),{signal}),name,check,host,()=>{
+       const state=chatDocumentPreview;
+       if(state?.host===host){state.toggle.setAttribute('aria-expanded','false');chatDocumentPreview=null}
+     });
+   });preview.setAttribute('aria-expanded','false');
+   actions(controls,status,'הורד מסמך','מכין הורדה…',async()=>{
      const doc=resolve(id),file=await window.bmReadDocumentBlob(doc);check();
-     await window.bmDeliverFile(file,doc.filename||doc.name||'מסמך',false,check);
+     return window.bmDeliverFile(file,doc.filename||doc.name||'מסמך',false,check);
    });
-   actions('פתח בארכיון','פותח…',()=>{resolve(id);panel.hidden=true;go('docs');docForm(id)});
+   actions(controls,status,'פתח בארכיון','פותח…',()=>{resolve(id);closeChatDocumentPreview();panel.hidden=true;go('docs');docForm(id)});
+   if(isPreview()){card.append(chatDocumentPreview.host);chatDocumentPreview.toggle=preview;preview.setAttribute('aria-expanded','true')}
  }
 }
-function showDocs(docs){const ids=[...new Set(docs.map(d=>d.id).filter(id=>S.docs.some(x=>x.id===id)))];add('נמצאו '+ids.length+' מסמכים בארכיון.');if(!ids.length)return;if(current?.messages.length){current.messages[current.messages.length-1].docIds=ids;persist()}bmDocButtons(ids)}function bmFinanceReport(q){let rows=S.ledger.slice(),d=today(),m=q.match(/(\d+)\s*ימים/),dates=q.match(/\d{4}-\d{2}-\d{2}/g)||[];if(!m&&/ארבעת|ארבעה|4 ימים/.test(q))m=['',4];if(dates.length)rows=rows.filter(x=>x.date>=dates[0]&&x.date<=(dates[1]||dates[0]));else if(m){let start=new Date(d+'T12:00:00');start.setDate(start.getDate()-Math.max(0,Math.min(3650,+m[1])-1));let from=start.getFullYear()+'-'+String(start.getMonth()+1).padStart(2,'0')+'-'+String(start.getDate()).padStart(2,'0');rows=rows.filter(x=>x.date>=from&&x.date<=d)}else if(q.includes('החודש'))rows=rows.filter(x=>x.date.startsWith(d.slice(0,7)));else if(q.includes('השנה'))rows=rows.filter(x=>x.date.startsWith(d.slice(0,4)));return rows.sort((a,b)=>a.date.localeCompare(b.date))}
+function showDocs(docs){const ids=[...new Set(docs.map(d=>d.id).filter(id=>S.docs.some(x=>x.id===id)))];add('נמצאו '+ids.length+' מסמכים בארכיון.');if(!ids.length)return;if(current?.messages.length){current.messages[current.messages.length-1].docIds=ids;persist()}bmDocButtons(ids,current?.messages.at(-1))}function bmFinanceReport(q){let rows=S.ledger.slice(),d=today(),m=q.match(/(\d+)\s*ימים/),dates=q.match(/\d{4}-\d{2}-\d{2}/g)||[];if(!m&&/ארבעת|ארבעה|4 ימים/.test(q))m=['',4];if(dates.length)rows=rows.filter(x=>x.date>=dates[0]&&x.date<=(dates[1]||dates[0]));else if(m){let start=new Date(d+'T12:00:00');start.setDate(start.getDate()-Math.max(0,Math.min(3650,+m[1])-1));let from=start.getFullYear()+'-'+String(start.getMonth()+1).padStart(2,'0')+'-'+String(start.getDate()).padStart(2,'0');rows=rows.filter(x=>x.date>=from&&x.date<=d)}else if(q.includes('החודש'))rows=rows.filter(x=>x.date.startsWith(d.slice(0,7)));else if(q.includes('השנה'))rows=rows.filter(x=>x.date.startsWith(d.slice(0,4)));return rows.sort((a,b)=>a.date.localeCompare(b.date))}
 function bmShowReport(rows){const sum=t=>rows.filter(x=>x.type===t).reduce((n,x)=>n+Math.round(Number(x.amount)*100),0)/100,i=sum('income'),e=sum('expense');const groups={};for(const x of rows){groups[x.date]||=[0,0];groups[x.date][x.type==='income'?0:1]+=Number(x.amount)}const visual={kind:'financial',series:Object.entries(groups).slice(-120).map(([label,values])=>({label,values})),income:i,expense:e};add('דוח כספי · '+rows.length+' תנועות\nהכנסות: '+money(i)+'\nהוצאות: '+money(e)+'\nיתרה נטו: '+money(i-e),false,visual);renderChatVisual(visual);const data=[['תאריך','סוג','תיאור','קטגוריה','סכום'],...rows.map(x=>[x.date,x.type==='income'?'הכנסה':'הוצאה',x.name,x.category,Number(x.amount)]),['','סיכום הכנסות','','',i],['','סיכום הוצאות','','',e],['','יתרה','','',i-e]];pinnedAction('הורד Excel',async()=>{try{const X=await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');const w=X.utils.book_new();X.utils.book_append_sheet(w,X.utils.aoa_to_sheet(data),'דוח כספי');download(new Blob([X.write(w,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'business-report.xlsx')}catch(err){add('יצירת Excel נכשלה: '+err.message)}});pinnedAction('PDF / הדפסה',()=>{const w=window.open('','_blank');if(!w){add('יש לאפשר פתיחת חלון להדפסה');return}w.document.write('<html dir="rtl" lang="he"><meta charset="utf-8"><title>דוח כספי</title><style>body{font-family:Arial;padding:24px}td,th{padding:8px;border:1px solid #ccc}table{border-collapse:collapse;width:100%}</style><h1>דוח כספי</h1><table>'+data.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</table></html>');w.document.close();w.focus();w.print()});log.scrollTop=log.scrollHeight}
 function renderChatVisual(visual){if(!visual||typeof visual!=='object')return;if(visual.kind==='financial'&&Array.isArray(visual.series)){const n=x=>Number.isFinite(x)?x:0, series=visual.series.slice(0,120).filter(a=>a&&Array.isArray(a.values)).map(a=>({label:String(a.label||'').slice(0,100),values:a.values.slice(0,2).map(n)})), i=n(visual.income), e=n(visual.expense);const div=document.createElement('div');div.innerHTML=chart('הכנסות מול הוצאות',series);log.append(div);const pie=document.createElement('div');pie.style.cssText='width:100px;height:100px;border-radius:50%;margin:12px auto;background:conic-gradient(#176d68 0 '+(i+e?100*i/(i+e):0)+'%,#c77855 0 100%)';log.append(pie);return}if(visual.kind==='comparison'&&Array.isArray(visual.value?.dates)&&Array.isArray(visual.value.series)&&Array.isArray(visual.value.names)){const {dates,series,names}=visual.value;const v={dates:dates.slice(0,120).map(String),series:series.slice(0,12).filter(Array.isArray).map(a=>a.slice(0,120).map(x=>Number.isFinite(x)?x:null)),names:names.slice(0,12).map(String)};const box=document.createElement('div');box.style.cssText='background:white;color:#163b43;padding:10px;border-radius:10px;overflow:auto';const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');const w=Math.max(320,v.dates.length*48),h=220;svg.setAttribute('viewBox','0 0 '+w+' '+h);svg.style.width=w+'px';const all=v.series.flat().filter(x=>x!=null),lo=Math.min(0,...all),hi=Math.max(0,...all),colors=['#176d68','#d97706','#4756aa','#a33b70'];const X=i=>35+i*(w-55)/Math.max(1,v.dates.length-1),Y=x=>185-(x-lo)*160/(hi-lo||1);const node=(tag,attrs,txt)=>{const n=document.createElementNS(ns,tag);for(const [k,val] of Object.entries(attrs))n.setAttribute(k,val);if(txt!=null)n.textContent=txt;svg.append(n)};for(let j=0;j<v.series.length;j++){const a=v.series[j],color=colors[j%colors.length];a.forEach((x,i)=>{if(x==null)return;if(i&&a[i-1]!=null)node('line',{x1:X(i-1),y1:Y(a[i-1]),x2:X(i),y2:Y(x),stroke:color,'stroke-width':2});node('circle',{cx:X(i),cy:Y(x),r:3,fill:color})});const legend=document.createElement('div');legend.style.color=color;legend.textContent=v.names[j];box.append(legend)}v.dates.forEach((d,i)=>node('text',{x:X(i),y:205,'font-size':9,'text-anchor':'middle',fill:'#536775'},d.slice(5)));box.append(svg);log.append(box);log.scrollTop=log.scrollHeight;return}if(visual.kind==='widget'&&visual.value)bmWidget(visual.value)}
 function bmWidget(w){const box=document.createElement('section');box.style.cssText='padding:12px;border:1px solid #dce5e8;border-radius:12px;margin:8px 0;overflow:hidden';const el=(tag,t,parent=box)=>{const n=document.createElement(tag);n.textContent=String(t??'');parent.append(n);return n};el('h3',w.title||'מחשבון עסקי');const vars=Object.create(null),outputs=[];for(const f of (w.inputs||[]).slice(0,12)){if(!/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(f.id))continue;const l=el('label',f.label);const n=el('input','',l);n.type='number';n.step='any';n.value=Number(f.value)||0;vars[f.id]=Number(n.value);n.oninput=()=>{vars[f.id]=Number(n.value);refresh()};if(Number.isFinite(f.min)&&Number.isFinite(f.max)&&f.max>f.min){const slider=el('input','',l);slider.type='range';slider.min=f.min;slider.max=f.max;slider.step=Number(f.step)>0?f.step:1;slider.value=n.value;slider.oninput=()=>{n.value=slider.value;n.oninput()};n.addEventListener('input',()=>slider.value=n.value)}}function calc(x,depth=0){if(depth>20)throw Error('formula');if(typeof x==='number'&&Number.isFinite(x))return x;if(typeof x==='string'&&Object.hasOwn(vars,x))return vars[x];if(!Array.isArray(x)||x.length!==3)throw Error('formula');const a=calc(x[1],depth+1),b=calc(x[2],depth+1);switch(x[0]){case '+':return a+b;case '-':return a-b;case '*':return a*b;case '/':return b?a/b:NaN;default:throw Error('formula')}}for(const o of (w.outputs||[]).slice(0,12)){const p=el('p',o.label+' : ');outputs.push([o,el('strong','',p)])}function refresh(){for(const [o,n] of outputs){try{const v=calc(o.expr);n.textContent=Number.isFinite(v)?v.toLocaleString('he-IL',{maximumFractionDigits:2})+' '+(o.unit||''):'לא מוגדר'}catch{n.textContent='נוסחה לא תקינה'}}}refresh();if(w.note)el('small',w.note);if(Array.isArray(w.rows)){const table=el('table','');for(const row of w.rows.slice(0,100)){if(!Array.isArray(row))continue;const tr=el('tr','',table);for(const c of row.slice(0,12))el('td',c,tr)}}log.append(box);log.scrollTop=log.scrollHeight}
@@ -177,10 +206,11 @@ import {initializeAppCheck,ReCaptchaEnterpriseProvider,getToken} from "https://w
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,reload} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {buildDocumentIndex} from './ai/document-search.js';
 import {getFirestore,doc,collection,getDocsFromServer,getDocFromServer,runTransaction,onSnapshot} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
-import {getStorage,ref,uploadString} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js";
+import {getStorage,ref,uploadString,getBlob} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js";
 const app=initializeApp({apiKey:"AIzaSyBdjk26rlc9NkiZfikQxGoePHnF0LAwxT0",authDomain:"menael.firebaseapp.com",projectId:"menael",storageBucket:"menael.firebasestorage.app",messagingSenderId:"305608941439",appId:"1:305608941439:web:0ece797d2e2638d94f444a"});
 const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider("6LdyUDcuAAAAAN76mA_0AbuA-n8IxXVkyXS4oRzc"),isTokenAutoRefreshEnabled:true});
 const auth=getAuth(app),db=getFirestore(app),storage=getStorage(app),gate=$('cloudGate'),msg=$('cloudMessage'),login=$('cloudLogin');
+ storage.maxOperationRetryTime=6000;
 const controls=document.createElement('div');controls.id='cloudControls';controls.innerHTML='<div class="bmMenuWrap"><button id="bmMenuToggle" aria-label="תפריט ראשי" aria-expanded="false" aria-controls="bmMenu">☰</button><div id="bmMenu" hidden><strong>החשבון שלי</strong><div id="cloudStatus" role="status"></div><button id="cloudRetry" hidden>נסה שמירה שוב</button><button id="bmConnect" hidden>התחברות לחשבון</button><button id="bmAccount">פרטי החשבון</button><button id="bmPermissions">משתמשים והרשאות <small>בהכנה</small></button><button id="bmSwitch">החלפת חשבון Google</button><button onclick="bmThemeScreen()">צבע ממשק</button><button id="bmSubscription">שירות מנויים <small>בקרוב</small></button><button id="cloudLogout">התנתקות</button></div></div>';document.querySelector('header').lastElementChild.replaceWith(controls);
 const menu=$('bmMenu'),toggle=$('bmMenuToggle');function menuOpen(v){menu.hidden=!v;toggle.setAttribute('aria-expanded',String(v))}toggle.onclick=()=>menuOpen(menu.hidden);document.addEventListener('click',e=>{if(!e.target.closest('.bmMenuWrap'))menuOpen(false)});document.addEventListener('keydown',e=>{if(e.key==='Escape')menuOpen(false)});$('bmAccount').onclick=()=>{menuOpen(false);alert('חשבון Google: '+(auth.currentUser?.email||'לא מחובר'))};$('bmSubscription').onclick=()=>{menuOpen(false);bmPlanScreen()};
 $('bmPermissions').onclick=()=>{menuOpen(false);alert('ניהול משתמשים והרשאות בהכנה. כרגע רק בעל החשבון יכול לגשת לנתונים. הרשאות לפי תחום יופעלו לאחר פיצול הנתונים והגדרת כללי אבטחה.')};$('bmSwitch').onclick=async()=>{menuOpen(false);if(busy||pending){alert('יש להשלים את השמירה לפני החלפת חשבון');return}try{await signOut(auth)}catch(e){alert('החלפת חשבון נכשלה: '+e.message)}};
@@ -240,10 +270,10 @@ async function bmFetchArchiveBytes(path,user,guard,signal){
      const endpoint='https://firebasestorage.googleapis.com/v0/b/'+encodeURIComponent(app.options.storageBucket)+'/o/'+encodeURIComponent(path)+'?alt=media';
      let response;
      try{
-       response=await fetch(endpoint,{headers:{Authorization:'Firebase '+idToken,'X-Firebase-AppCheck':attestation.token,'X-Firebase-GMPID':app.options.appId,Range:'bytes=0-'+(20*1024*1024)},credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
+       response=await fetch(endpoint,{headers:{Authorization:'Firebase '+idToken,'X-Firebase-AppCheck':attestation.token,'X-Firebase-GMPID':app.options.appId},credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
      }catch(error){
        if(controller.signal.aborted)throw error;
-       throw bmStorageError('storage/network-blocked','לא נוצר חיבור ל־Firebase Storage. נסה חיבור אחר או פתח את מנהל ב־Chrome.');
+       throw bmStorageError('storage/network-blocked','לא התקבלה תשובה מאחסון הקבצים. בדוק את החיבור ונסה שוב.');
      }
      if(!response.ok){
        let detail='';try{detail=String((await response.json())?.error?.message||'')}catch{}
@@ -255,7 +285,22 @@ async function bmFetchArchiveBytes(path,user,guard,signal){
      const complete=range.match(/^bytes 0-(\d+)\/(\d+)$/i);
      if(length>limit||(complete&&+complete[2]>limit))throw bmStorageError('storage/download-size-exceeded','קובץ גדול מדי.');
      if(response.status===206&&(!complete||+complete[1]+1!==+complete[2]))throw bmStorageError('storage/incomplete-download','Firebase החזיר רק חלק מהקובץ.');
-     const file=await response.blob();
+     let file;
+      if(response.body?.getReader){
+        const reader=response.body.getReader(),chunks=[];
+        let received=0;
+        try{
+          while(true){
+            const {done,value}=await reader.read();
+            ensure();
+            if(done)break;
+            received+=value.byteLength;
+            if(received>limit)throw bmStorageError('storage/download-size-exceeded','קובץ גדול מדי.');
+            chunks.push(value);
+          }
+        }catch(e){void reader.cancel().catch(()=>{});throw e}
+        file=new Blob(chunks,{type:response.headers.get('Content-Type')||''});
+      }else file=await response.blob();
      ensure();
      if(file.size>limit)throw bmStorageError('storage/download-size-exceeded','קובץ גדול מדי.');
      if(!file.size)throw bmStorageError('storage/empty-file','קובץ המקור ריק.');
@@ -269,7 +314,19 @@ window.bmReadDocumentBlob=async (d,{signal}={})=>{
  if(d.storagePath){
    const user=auth.currentUser;
    if(!active||user?.uid!==active||!d.storagePath.startsWith('accounts/'+active+'/documents/'))throw Error('נתיב מסמך לא תקין');
-   const loaded=await bmFetchArchiveBytes(d.storagePath,user,guard,signal);
+   let loaded;
+    try{loaded=await bmFetchArchiveBytes(d.storagePath,user,guard,signal)}
+    catch(e){
+      if(e?.code!=='storage/network-blocked'||signal?.aborted)throw e;
+      guard();
+      // Retry through Firebase's authenticated SDK without issuing a shareable download URL.
+      const limit=20*1024*1024;
+      try{loaded=await bmFileDeadline(()=>getBlob(ref(storage,d.storagePath),limit+1),8000,null,'storage/download-timeout','אחסון הקבצים לא הגיב בזמן.')}
+      catch(failure){if(failure?.code==='storage/retry-limit-exceeded')throw e;throw failure}
+      if(signal?.aborted)throw new DOMException('הטעינה בוטלה','AbortError');
+      if(loaded.size>limit)throw bmStorageError('storage/download-size-exceeded','קובץ גדול מדי.');
+      if(!loaded.size)throw bmStorageError('storage/empty-file','קובץ המקור ריק.');
+    }
    guard();
    const prefix=new Uint8Array(await loaded.slice(0,8).arrayBuffer());
    const sniff=prefix.length>=5&&String.fromCharCode(...prefix.slice(0,5))==='%PDF-'?'application/pdf':
@@ -377,17 +434,31 @@ menuSetup();document.addEventListener('click',menuSetup);render();
 <style>
 #bmFileViewer{position:fixed;inset:0;z-index:2147483646;background:#eef2f3;display:flex;flex-direction:column;direction:rtl;color:#17343b;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
 #bmFileViewer[hidden]{display:none}#bmFileViewer:modal{max-width:none;max-height:none;width:100%;height:100%;margin:0;border:0;padding-inline:0}#bmFileViewer::backdrop{background:#0e292ecc}#bmFileViewer pre{white-space:pre-wrap;overflow-wrap:anywhere}#bmFileViewer .bm-filebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#143940;color:white;padding:12px}#bmFileViewer .bm-filebar strong{flex:1;min-width:100px;overflow-wrap:anywhere}#bmFileViewer .bm-filebody{flex:1;min-height:0;overflow:auto;padding:12px}#bmFileViewer article{background:white;padding:22px;margin:auto;max-width:850px;overflow-wrap:anywhere}#bmFileViewer table{border-collapse:collapse;width:100%;font-size:13px}#bmFileViewer td,#bmFileViewer th{border:1px solid #cbd5d8;padding:6px;text-align:right}#bmFileViewer canvas,#bmFileViewer img{display:block;max-width:100%;height:auto;margin:0 auto 12px;background:white}#bmFileViewer h1{font-size:22px;border-bottom:2px solid #176d68;padding-bottom:12px}
+#aiLog .bm-chat-files{display:grid;gap:8px;margin-block:6px 12px}
+#aiLog .bm-chat-file-card{min-width:0;background:#fff;border:1px solid #cbdedc;border-radius:12px;padding:10px;overflow-wrap:anywhere}
+#aiLog .bm-chat-file-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+#aiLog .bm-chat-file-status:not(:empty){font-size:.85em;color:#536775;margin-block:5px}
+#aiLog .bm-chat-file-preview{background:#eef2f3;border:1px solid #cbdedc;border-radius:10px;margin-top:8px;padding:8px}
+#aiLog .bm-chat-file-preview .bm-filebar{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+#aiLog .bm-chat-file-preview .bm-filebar strong{flex:1;min-width:6em}
+#aiLog .bm-chat-file-preview .bm-filebody{padding:6px;min-height:2.6em}
+#aiLog .bm-chat-file-preview img,#aiLog .bm-chat-file-preview canvas{display:block;max-width:100%;max-height:none;height:auto;margin:0 auto;object-fit:contain}
+#aiLog .bm-chat-file-preview pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <script>
 (function(){
-let generation=0,blob=null,filename='',pdfTask=null,renderTask=null,viewer=null,body=null,viewerGuard=null,previousOverflow='',previewUrl=null,viewerRead=null;
-function close(){
- if(!viewer||viewer.hidden)return;
+let generation=0,blob=null,filename='',pdfTask=null,renderTask=null,viewer=null,modalViewer=null,body=null,viewerGuard=null,previousOverflow='',previewUrl=null,viewerRead=null,inlineClose=null;
+function close(expected){
+ if(!viewer||viewer.hidden||(expected&&expected!==viewer))return;
  generation++;viewerRead?.abort();viewerRead=null;renderTask?.cancel?.();renderTask=null;
  if(pdfTask){void pdfTask.destroy().catch(()=>{});pdfTask=null}
  if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
- if(viewer.open)viewer.close();
- viewer.hidden=true;body.replaceChildren();blob=null;viewerGuard=null;document.body.style.overflow=previousOverflow;
+ const old=viewer,callback=inlineClose;
+ if(old===modalViewer){
+   if(old.open)old.close();
+   old.hidden=true;old.replaceChildren();document.body.style.overflow=previousOverflow;
+ }else old.remove();
+ viewer=null;body=null;blob=null;viewerGuard=null;inlineClose=null;callback?.();
 }
 window.bmCloseFileViewer=close;
 function button(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{if(b.disabled)return;b.disabled=true;try{await fn()}catch(e){if(e.name!=='AbortError')alert(window.bmDocumentError(e))}finally{b.disabled=false}};return b}
@@ -414,26 +485,38 @@ async function send(share){
  const token=generation, selected=blob, name=filename, check=viewerGuard;
  await window.bmDeliverFile(selected,name,share,()=>{if(token!==generation)throw Error('התצוגה נסגרה.');check?.()});
 }
-function open(title,guard){
- if(viewer&&!viewer.hidden)close();
- if(!viewer){
-   viewer=document.createElement('dialog');viewer.id='bmFileViewer';viewer.hidden=true;
-   viewer.setAttribute('aria-label','תצוגת מסמך');viewer.addEventListener('cancel',e=>{e.preventDefault();close()});
-   document.body.append(viewer);
+function open(title,guard,host,onClose){
+ if(viewer&&!viewer.hidden&&viewer!==host)close();
+ if(host){
+   viewer=host;inlineClose=onClose||null;viewer.className='bm-chat-file-preview';
+   viewer.setAttribute('role','group');viewer.setAttribute('aria-label','תצוגת מסמך בצ׳אט');
+   renderTask?.cancel?.();renderTask=null;viewerRead?.abort();viewerRead=null;
+   if(pdfTask){void pdfTask.destroy().catch(()=>{});pdfTask=null}
+   if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
+   blob=null;
+ }else{
+   if(!modalViewer){
+     modalViewer=document.createElement('dialog');modalViewer.id='bmFileViewer';modalViewer.hidden=true;
+     modalViewer.setAttribute('aria-label','תצוגת מסמך');modalViewer.addEventListener('cancel',e=>{e.preventDefault();close(modalViewer)});
+     document.body.append(modalViewer);
+   }
+   viewer=modalViewer;
  }
  viewer.replaceChildren();const bar=document.createElement('div');bar.className='bm-filebar';
  const t=document.createElement('strong');t.textContent=title;
- bar.append(button('סגור',close),t,button('הורדה',()=>send(false)),button('שיתוף',()=>send(true)));
+ bar.append(button('סגור',()=>close()),t,button('הורדה',()=>send(false)),button('שיתוף',()=>send(true)));
  body=document.createElement('div');body.className='bm-filebody';viewer.append(bar,body);
- previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
  viewerGuard=guard||null;viewer.hidden=false;
- if(typeof viewer.showModal==='function')viewer.showModal();
+ if(!host){
+   previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
+   if(typeof viewer.showModal==='function')viewer.showModal();
+ }
  return ++generation;
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&viewer&&!viewer.hidden){e.preventDefault();close()}});
-window.bmViewFile=async(source,name,guard)=>{
- const token=open(name,guard);filename=name;const request=new AbortController();viewerRead=request;body.textContent='טוען את המסמך…';
- const alive=()=>{if(token!==generation)return false;guard?.();return true;};
+window.bmViewFile=async(source,name,guard,host,onClose)=>{
+ const token=open(name,guard,host,onClose);filename=name;const request=new AbortController();viewerRead=request;body.textContent='טוען את המסמך…';body.setAttribute('aria-live','polite');if(host)host.scrollIntoView({block:'nearest'});
+ const alive=()=>{if(token!==generation||(host&&!host.isConnected))return false;guard?.();return true;};
  try{
    const file=await(typeof source==='function'?source(request.signal):source);if(!alive())return;
    if(!file?.size)throw Error('המסמך התקבל ריק.');
@@ -482,7 +565,7 @@ window.bmViewFile=async(source,name,guard)=>{
    body.textContent='תצוגה מקדימה אינה זמינה לסוג זה. ניתן להוריד את הקובץ.';
   }catch(e){if(token===generation){
     body.textContent='לא ניתן להציג את המסמך: '+window.bmDocumentError(e)+(blob?' אפשר להוריד אותו.':'');
-    if(typeof source==='function')body.append(document.createElement('br'),button('נסה טעינה שוב',()=>window.bmViewFile(source,name,guard)));
+    if(typeof source==='function')body.append(document.createElement('br'),button('נסה טעינה שוב',()=>window.bmViewFile(source,name,guard,host,onClose)));
  }}finally{if(viewerRead===request)viewerRead=null;}
 };
 window.bmGenerateReceiptQuiet=r=>window.bmViewGenerated({receiptId:r.id,receipt:r,title:'קבלה מס׳ '+r.number,quiet:true});window.bmViewGenerated=async data=>{const token=data.quiet?generation:open(data.title||'מסמך');if(!data.quiet)filename=(data.title||'document').replace(/[\\/:*?"<>|]/g,'-')+'.pdf';const article=document.createElement('article');if(data.quiet){article.style.cssText='position:fixed;left:-10000px;top:0;width:720px;background:white';document.body.append(article)}else body.append(article);const el=(tag,t,parent=article)=>{const n=document.createElement(tag);n.textContent=String(t??'');parent.append(n);return n};if(data.receipt){const r=data.receipt,p=r.business||{};article.className='bmReceiptPaper';const head=el('header','');const identity=el('div','',head);el('h2',p.name,identity);el('p',(p.vat==='exempt'?'עוסק פטור':'מספר עוסק / חברה')+' · '+p.number,identity);el('p',[p.address,p.phone,p.email].filter(Boolean).join(' · '),identity);if(p.logo&&/^data:image\/(png|jpeg|webp);base64,/.test(p.logo)){const img=el('img','',head);img.src=p.logo;img.alt='לוגו העסק';await img.decode().catch(()=>{})}el('h1',(r.type==='expense'?'תיעוד תשלום':'קבלה')+' מס׳ '+String(r.number).padStart(6,'0'));el('p','תאריך: '+r.date);if(r.cancelledAt)el('h2','מבוטלת');const details=el('section','');for(const [k,v] of [['שם לקוח / ספק',r.party],['אמצעי תשלום',r.method],['אסמכתה',r.reference||'—']]){const line=el('div','',details);el('span',k,line);el('strong',v,line)}const t=el('table',''),h=el('tr','',t);el('th','תיאור העסקה',h);el('th','סכום',h);const row=el('tr','',t);el('td',r.description,row);el('td',money(r.amount),row);const total=el('div','');total.className='bmReceiptTotal';el('span',r.type==='expense'?'סה״כ שולם':'סה״כ התקבל',total);el('strong',money(r.amount),total);el('footer','תודה על התשלום · מסמך פנימי – אינו קבלה חשבונאית רשמית')}else{if(data.logo&&/^data:image\/(png|jpeg|webp);base64,/.test(data.logo)){const img=el('img','');img.src=data.logo;img.style.cssText='max-width:140px;max-height:90px;object-fit:contain;margin:0 0 18px auto'}el('h1',data.title);for(const p of data.paragraphs||[])el('p',p);const table=rows=>{if(!rows.length)return;const t=el('table',''),h=el('thead','',t),hr=el('tr','',h),b=el('tbody','',t);for(const c of rows[0])el('th',c,hr);for(const row of rows.slice(1)){const tr=el('tr','',b);for(const c of row)el('td',c&&typeof c==='object'?c.result:c,tr)}};if(data.sheets)for(const [name,rows] of Object.entries(data.sheets)){el('h2',name);table(rows)}else if(data.headers?.length)table([data.headers,...data.rows]);}try{const [html,pdf]=await Promise.all([import('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/+esm'),import('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/+esm')]);if(token!==generation)return;const canvas=await html.default(article,{scale:2,backgroundColor:'#ffffff',windowWidth:data.receipt?900:undefined,onclone:cloned=>{if(data.receipt){const paper=cloned.querySelector('#bmFileViewer .bmReceiptPaper');if(paper){paper.style.width='720px';paper.style.maxWidth='none';paper.style.padding='42px'}}}});if(token!==generation)return;const doc=new pdf.jsPDF({unit:'mm',format:'a4'}),w=190,h=277,px=Math.floor(canvas.width*h/w);for(let y=0;y<canvas.height;y+=px){if(y)doc.addPage();const c=document.createElement('canvas');c.width=canvas.width;c.height=Math.min(px,canvas.height-y);c.getContext('2d').drawImage(canvas,0,y,c.width,c.height,0,0,c.width,c.height);doc.addImage(c.toDataURL('image/png'),'PNG',10,10,w,c.height*w/c.width)}const result=doc.output('blob');if(!data.quiet&&token===generation)blob=result;if(data.receiptId){await window.bmArchiveReceiptPDF(data.receiptId,result)}}catch(e){if(data.quiet)throw e;if(token===generation)alert('יצירת PDF נכשלה: '+e.message)}finally{if(data.quiet)article.remove()}};
